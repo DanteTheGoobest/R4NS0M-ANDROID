@@ -1,13 +1,15 @@
+
 name: R4NS0M PC
 
 on:
   push:
     branches: [ main, master ]
     tags: [ 'v*' ]
+
   workflow_dispatch:
     inputs:
       publish:
-        description: 'Publish a GitHub release (v3.0.0 prelease)'
+        description: 'Publish a GitHub pre-release (v3.0.0)'
         type: boolean
         default: false
 
@@ -20,33 +22,69 @@ env:
 jobs:
   build:
     runs-on: windows-latest
+
     steps:
-      - uses: actions/checkout@v4
+      - name: Checkout repository
+        uses: actions/checkout@v4
 
       - name: Set up .NET 8
         uses: actions/setup-dotnet@v4
         with:
           dotnet-version: '8.0.x'
 
-      - name: Publish (single self-contained exe)
+      - name: Extract PC source
         shell: pwsh
         run: |
-          $proj = Get-ChildItem -Recurse -Filter *.csproj | Select-Object -First 1
-          dotnet publish $proj.FullName -c Release -r win-x64 --self-contained true `
-            -p:PublishSingleFile=true -p:Version=$env:VERSION -o publish
-          Compress-Archive -Path publish\* -DestinationPath "R4NS0M-PC-v$env:VERSION.zip"
+          if (!(Test-Path "RansomPC.zip")) {
+            throw "RansomPC.zip was not found!"
+          }
 
-      - uses: actions/upload-artifact@v4
+          Expand-Archive -LiteralPath "RansomPC.zip" -DestinationPath "pc-source" -Force
+
+      - name: Publish (single self-contained EXE)
+        shell: pwsh
+        run: |
+          $proj = Get-ChildItem -Path "pc-source" -Recurse -Filter *.csproj |
+            Select-Object -First 1
+
+          if (!$proj) {
+            throw "No .csproj file found inside RansomPC.zip!"
+          }
+
+          dotnet publish $proj.FullName `
+            -c Release `
+            -r win-x64 `
+            --self-contained true `
+            -p:PublishSingleFile=true `
+            "-p:Version=$env:VERSION" `
+            -o publish
+
+          if ($LASTEXITCODE -ne 0) {
+            throw "Compilation failed!"
+          }
+
+          if (!(Test-Path "publish")) {
+            throw "Publish folder was not created!"
+          }
+
+          Compress-Archive -Path "publish\*" `
+            -DestinationPath "R4NS0M-PC-v$env:VERSION.zip" `
+            -Force
+
+      - name: Upload build artifact
+        uses: actions/upload-artifact@v4
         with:
           name: R4NS0M-PC-v${{ env.VERSION }}
           path: R4NS0M-PC-v${{ env.VERSION }}.zip
+          if-no-files-found: error
 
-      - name: Publish release
-        if: startsWith(github.ref, 'refs/tags/v') || inputs.publish == true
+      - name: Publish GitHub pre-release
+        if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.publish)
         uses: softprops/action-gh-release@v2
         with:
           tag_name: v${{ env.VERSION }}
           name: R4NS0M PC v${{ env.VERSION }}
           files: R4NS0M-PC-v${{ env.VERSION }}.zip
           prerelease: true
-
+          generate_release_notes: true
+          fail_on_unmatched_files: true
