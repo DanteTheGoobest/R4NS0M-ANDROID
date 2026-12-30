@@ -136,6 +136,16 @@ jobs:
 
           chmod +x gradlew
 
+        - name: Check signing configuration
+        shell: bash
+        env:
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+        run: |
+          test -n "$KEYSTORE_PASSWORD" || exit 1
+          test "$KEY_ALIAS" = "ransom" || exit 1
+          echo "Signing secrets are present."
+
       - name: Build Release APK
         working-directory: ${{ env.PROJECT_DIR }}
         env:
