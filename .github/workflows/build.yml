@@ -17,7 +17,7 @@ permissions:
   contents: write
 
 env:
-  VERSION: '3.0.0-pre-release'
+  VERSION: '3.0.0'
 
 jobs:
   build:
