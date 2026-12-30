@@ -3,13 +3,16 @@ name: R4NS0M Android
 
 on:
   push:
-    branches: [main, master]
-    tags: ['v*']
+    branches:
+      - main
+      - master
+    tags:
+      - 'v*'
 
   workflow_dispatch:
     inputs:
       publish:
-        description: 'Publish stable v3.0.0 release'
+        description: Publish stable v3.0.0 release
         type: boolean
         default: false
 
@@ -36,7 +39,10 @@ jobs:
           java-version: '17'
 
       - name: Extract Android source
+        shell: bash
         run: |
+          set -e
+
           if [ ! -f RansomOverlay.zip ]; then
             echo "RansomOverlay.zip missing!"
             exit 1
@@ -48,6 +54,8 @@ jobs:
       - name: Locate Android project
         shell: bash
         run: |
+          set -e
+
           SETTINGS=$(find "$GITHUB_WORKSPACE/android-source" \
             -type f \( -name settings.gradle -o -name settings.gradle.kts \) \
             | head -n 1)
@@ -60,7 +68,7 @@ jobs:
           PROJECT_DIR=$(dirname "$SETTINGS")
 
           if [ ! -d "$PROJECT_DIR/app" ]; then
-            echo "app directory missing!"
+            echo "App directory missing!"
             exit 1
           fi
 
@@ -71,8 +79,10 @@ jobs:
         env:
           KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
         run: |
+          set -e
+
           if [ -z "$KEYSTORE_BASE64" ]; then
-            echo "KEYSTORE_BASE64 secret is missing!"
+            echo "Missing KEYSTORE_BASE64 secret!"
             exit 1
           fi
 
@@ -84,11 +94,13 @@ jobs:
             exit 1
           fi
 
-          echo "Release keystore created successfully."
+          echo "Keystore created successfully."
 
       - name: Install Android SDK command-line tools
         shell: bash
         run: |
+          set -e
+
           SDK="$ANDROID_HOME"
           mkdir -p "$SDK/cmdline-tools"
 
@@ -101,7 +113,6 @@ jobs:
 
             unzip -q tools.zip
 
-            rm -rf "$SDK/cmdline-tools/latest"
             mkdir -p "$SDK/cmdline-tools/latest"
             mv cmdline-tools/* "$SDK/cmdline-tools/latest/"
           fi
@@ -115,48 +126,57 @@ jobs:
           yes | sdkmanager --sdk_root="$ANDROID_HOME" --licenses || true
 
       - name: Install Android SDK packages
+        shell: bash
         run: |
           sdkmanager --sdk_root="$ANDROID_HOME" --install \
             "platform-tools" \
             "platforms;android-34" \
             "build-tools;34.0.0"
 
-            - name: Set up Gradle
+      - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.2'
-          
+
       - name: Generate Gradle Wrapper if missing
-        working-directory: ${{ env.PROJECT_DIR }}
         shell: bash
+        working-directory: ${{ env.PROJECT_DIR }}
         run: |
+          set -e
+
           if [ ! -f gradlew ]; then
             echo "Generating Gradle wrapper..."
             gradle wrapper --gradle-version 8.2
           fi
 
           chmod +x gradlew
-        - name: Check signing configuration
-        shell: bash
-        env:
-          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
-          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
-        run: |
-          test -n "$KEYSTORE_PASSWORD" || exit 1
-          test "$KEY_ALIAS" = "ransom" || exit 1
-          echo "Signing secrets are present."
 
       - name: Build Release APK
+        shell: bash
         working-directory: ${{ env.PROJECT_DIR }}
         env:
           KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
           KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
         run: |
+          set -e
+
+          if [ -z "$KEYSTORE_PASSWORD" ]; then
+            echo "Missing KEYSTORE_PASSWORD!"
+            exit 1
+          fi
+
+          if [ "$KEY_ALIAS" != "ransom" ]; then
+            echo "Incorrect key alias!"
+            exit 1
+          fi
+
           ./gradlew assembleRelease --stacktrace
 
       - name: Collect APK
         shell: bash
         run: |
+          set -e
+
           mkdir -p dist
 
           APK=$(find "$PROJECT_DIR/app/build/outputs/apk/release" \
