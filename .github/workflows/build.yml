@@ -121,13 +121,14 @@ jobs:
             "platforms;android-34" \
             "build-tools;34.0.0"
 
-      - name: Set up Gradle
+            - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.2'
 
       - name: Generate Gradle Wrapper if missing
         working-directory: ${{ env.PROJECT_DIR }}
+        shell: bash
         run: |
           if [ ! -f gradlew ]; then
             echo "Generating Gradle wrapper..."
@@ -135,7 +136,6 @@ jobs:
           fi
 
           chmod +x gradlew
-
         - name: Check signing configuration
         shell: bash
         env:
