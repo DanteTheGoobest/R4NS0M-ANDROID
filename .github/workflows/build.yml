@@ -6,18 +6,11 @@ on:
     branches:
       - main
       - master
-    tags:
-      - 'v*'
 
   workflow_dispatch:
-    inputs:
-      publish:
-        description: Publish stable v3.0.0 release
-        type: boolean
-        default: false
 
 permissions:
-  contents: write
+  contents: read
 
 env:
   VERSION: '3.0.0'
@@ -25,7 +18,7 @@ env:
 
 jobs:
   build:
-    name: Build R4NS0M Android
+    name: Build R4NS0M Android Debug
     runs-on: ubuntu-latest
 
     steps:
@@ -38,13 +31,13 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      - name: Extract Android source
+      - name: Extract original Android source
         shell: bash
         run: |
           set -e
 
           if [ ! -f RansomOverlay.zip ]; then
-            echo "RansomOverlay.zip missing!"
+            echo "RansomOverlay.zip is missing!"
             exit 1
           fi
 
@@ -61,40 +54,20 @@ jobs:
             | head -n 1)
 
           if [ -z "$SETTINGS" ]; then
-            echo "settings.gradle not found!"
+            echo "Could not find settings.gradle!"
             exit 1
           fi
 
           PROJECT_DIR=$(dirname "$SETTINGS")
 
           if [ ! -d "$PROJECT_DIR/app" ]; then
-            echo "App directory missing!"
+            echo "Android app directory is missing!"
             exit 1
           fi
 
           echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
 
-      - name: Create release keystore
-        shell: bash
-        env:
-          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
-        run: |
-          set -e
-
-          if [ -z "$KEYSTORE_BASE64" ]; then
-            echo "Missing KEYSTORE_BASE64 secret!"
-            exit 1
-          fi
-
-          printf '%s' "$KEYSTORE_BASE64" \
-            | base64 --decode > "$PROJECT_DIR/app/ci.keystore"
-
-          if [ ! -s "$PROJECT_DIR/app/ci.keystore" ]; then
-            echo "Keystore creation failed!"
-            exit 1
-          fi
-
-          echo "Keystore created successfully."
+          echo "Android project found: $PROJECT_DIR"
 
       - name: Install Android SDK command-line tools
         shell: bash
@@ -151,57 +124,35 @@ jobs:
 
           chmod +x gradlew
 
-      - name: Build Release APK
+      - name: Build Debug APK
         shell: bash
         working-directory: ${{ env.PROJECT_DIR }}
-        env:
-          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
-          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
         run: |
           set -e
+          ./gradlew assembleDebug --stacktrace
 
-          if [ -z "$KEYSTORE_PASSWORD" ]; then
-            echo "Missing KEYSTORE_PASSWORD!"
-            exit 1
-          fi
-
-          if [ "$KEY_ALIAS" != "ransom" ]; then
-            echo "Incorrect key alias!"
-            exit 1
-          fi
-
-          ./gradlew assembleRelease --stacktrace
-
-      - name: Collect APK
+      - name: Collect Debug APK
         shell: bash
         run: |
           set -e
 
           mkdir -p dist
 
-          APK=$(find "$PROJECT_DIR/app/build/outputs/apk/release" \
+          APK=$(find "$PROJECT_DIR/app/build/outputs/apk/debug" \
             -type f -name "*.apk" | head -n 1)
 
           if [ -z "$APK" ]; then
-            echo "Release APK not found!"
+            echo "Debug APK was not generated!"
             exit 1
           fi
 
           cp "$APK" "dist/R4NS0M-Android-v${VERSION}.apk"
 
-      - name: Upload APK artifact
+          echo "APK collected successfully!"
+
+      - name: Upload Debug APK
         uses: actions/upload-artifact@v4
         with:
-          name: R4NS0M-Android-v${{ env.VERSION }}
+          name: R4NS0M-Android-v${{ env.VERSION }}-Debug
           path: dist/*.apk
           if-no-files-found: error
-
-      - name: Publish Stable GitHub Release
-        if: startsWith(github.ref, 'refs/tags/') || (github.event_name == 'workflow_dispatch' && inputs.publish)
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: v${{ env.VERSION }}
-          name: R4NS0M Android v${{ env.VERSION }}
-          files: dist/*.apk
-          prerelease: false
-          generate_release_notes: true
