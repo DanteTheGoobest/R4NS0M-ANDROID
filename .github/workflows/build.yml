@@ -9,7 +9,7 @@ on:
   workflow_dispatch:
     inputs:
       publish:
-        description: 'Publish GitHub pre-release'
+        description: 'Publish stable GitHub release'
         type: boolean
         default: false
 
@@ -18,6 +18,7 @@ permissions:
 
 env:
   VERSION: '3.0.0'
+  ANDROID_HOME: /usr/local/lib/android/sdk
 
 jobs:
   build:
@@ -36,11 +37,6 @@ jobs:
 
       - name: Extract Android source
         run: |
-          if [ ! -f RansomOverlay.zip ]; then
-            echo "RansomOverlay.zip not found!"
-            exit 1
-          fi
-
           mkdir -p android-source
           unzip -q RansomOverlay.zip -d android-source
 
@@ -60,35 +56,42 @@ jobs:
 
           if [ ! -d "$PROJECT_DIR/app" ]; then
             echo "App module not found!"
-            find "$GITHUB_WORKSPACE/android-source" -maxdepth 4 -type d
             exit 1
           fi
 
           echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
 
-      - name: Set up Android SDK
-        uses: android-actions/setup-android@v3
+      - name: Configure Android SDK
+        run: |
+          SDKMANAGER=$(find "$ANDROID_HOME/cmdline-tools" \
+            -name sdkmanager -type f | head -n 1)
+
+          if [ -z "$SDKMANAGER" ]; then
+            echo "sdkmanager not found!"
+            exit 1
+          fi
+
+          echo "SDKMANAGER=$SDKMANAGER" >> "$GITHUB_ENV"
+          echo "$(dirname "$SDKMANAGER")" >> "$GITHUB_PATH"
+          echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
 
       - name: Accept Android SDK licenses
-        shell: bash
         run: |
-          yes | sdkmanager --licenses || true
+          yes | "$SDKMANAGER" --sdk_root="$ANDROID_HOME" --licenses || true
 
       - name: Install Android SDK packages
         run: |
-          sdkmanager --install \
+          "$SDKMANAGER" --sdk_root="$ANDROID_HOME" --install \
             "platform-tools" \
             "platforms;android-34" \
             "build-tools;34.0.0"
 
-      - name: Set up Gradle
-        uses: gradle/actions/setup-gradle@v4
-
-      - name: Prepare Gradle Wrapper
+      - name: Prepare Gradle
         working-directory: ${{ env.PROJECT_DIR }}
         run: |
           if [ ! -f gradlew ]; then
-            gradle wrapper --gradle-version 8.2
+            echo "Gradle wrapper missing!"
+            exit 1
           fi
 
           chmod +x gradlew
@@ -99,7 +102,6 @@ jobs:
           ./gradlew assembleRelease --stacktrace
 
       - name: Collect APK
-        shell: bash
         run: |
           mkdir -p dist
 
@@ -112,18 +114,19 @@ jobs:
             exit 1
           fi
 
-      - name: Upload APK artifact
+      - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
           name: R4NS0M-Android-v${{ env.VERSION }}
           path: dist/*.apk
           if-no-files-found: error
 
-      - name: Publish GitHub Pre-release
-        if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.publish)
+      - name: Publish Stable GitHub Release
+        if: startsWith(github.ref, 'refs/tags/') || (github.event_name == 'workflow_dispatch' && inputs.publish)
         uses: softprops/action-gh-release@v2
         with:
           tag_name: v${{ env.VERSION }}
           name: R4NS0M Android v${{ env.VERSION }}
           files: dist/*.apk
+          prerelease: false
           generate_release_notes: true
