@@ -1,0 +1,52 @@
+name: R4NS0M PC
+
+on:
+  push:
+    branches: [ main, master ]
+    tags: [ 'v*' ]
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: 'Publish a GitHub release (v3.0.0 prelease)'
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+env:
+  VERSION: '3.0.0-pre-release'
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up .NET 8
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+
+      - name: Publish (single self-contained exe)
+        shell: pwsh
+        run: |
+          $proj = Get-ChildItem -Recurse -Filter *.csproj | Select-Object -First 1
+          dotnet publish $proj.FullName -c Release -r win-x64 --self-contained true `
+            -p:PublishSingleFile=true -p:Version=$env:VERSION -o publish
+          Compress-Archive -Path publish\* -DestinationPath "R4NS0M-PC-v$env:VERSION.zip"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: R4NS0M-PC-v${{ env.VERSION }}
+          path: R4NS0M-PC-v${{ env.VERSION }}.zip
+
+      - name: Publish release
+        if: startsWith(github.ref, 'refs/tags/v') || inputs.publish == true
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v${{ env.VERSION }}
+          name: R4NS0M PC v${{ env.VERSION }}
+          files: R4NS0M-PC-v${{ env.VERSION }}.zip
+          prerelease: true
+
