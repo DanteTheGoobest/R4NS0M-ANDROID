@@ -9,7 +9,7 @@ on:
   workflow_dispatch:
     inputs:
       publish:
-        description: 'Publish stable GitHub release'
+        description: 'Publish stable v3.0.0 release'
         type: boolean
         default: false
 
@@ -22,7 +22,7 @@ env:
 
 jobs:
   build:
-    name: Build Android APK
+    name: Build R4NS0M Android
     runs-on: ubuntu-latest
 
     steps:
@@ -37,6 +37,11 @@ jobs:
 
       - name: Extract Android source
         run: |
+          if [ ! -f RansomOverlay.zip ]; then
+            echo "RansomOverlay.zip missing!"
+            exit 1
+          fi
+
           mkdir -p android-source
           unzip -q RansomOverlay.zip -d android-source
 
@@ -48,50 +53,65 @@ jobs:
             | head -n 1)
 
           if [ -z "$SETTINGS" ]; then
-            echo "Gradle settings file not found!"
+            echo "settings.gradle not found!"
             exit 1
           fi
 
           PROJECT_DIR=$(dirname "$SETTINGS")
 
           if [ ! -d "$PROJECT_DIR/app" ]; then
-            echo "App module not found!"
+            echo "app directory missing!"
             exit 1
           fi
 
           echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
 
-      - name: Configure Android SDK
+      - name: Install Android SDK command-line tools
+        shell: bash
         run: |
-          SDKMANAGER=$(find "$ANDROID_HOME/cmdline-tools" \
-            -name sdkmanager -type f | head -n 1)
+          SDK="$ANDROID_HOME"
+          mkdir -p "$SDK/cmdline-tools"
 
-          if [ -z "$SDKMANAGER" ]; then
-            echo "sdkmanager not found!"
-            exit 1
+          if [ ! -x "$SDK/cmdline-tools/latest/bin/sdkmanager" ]; then
+            mkdir -p /tmp/android-tools
+            cd /tmp/android-tools
+
+            curl -fLo tools.zip \
+              https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip
+
+            unzip -q tools.zip
+
+            rm -rf "$SDK/cmdline-tools/latest"
+            mkdir -p "$SDK/cmdline-tools/latest"
+            mv cmdline-tools/* "$SDK/cmdline-tools/latest/"
           fi
 
-          echo "SDKMANAGER=$SDKMANAGER" >> "$GITHUB_ENV"
-          echo "$(dirname "$SDKMANAGER")" >> "$GITHUB_PATH"
-          echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
+          echo "$SDK/cmdline-tools/latest/bin" >> "$GITHUB_PATH"
+          echo "$SDK/platform-tools" >> "$GITHUB_PATH"
 
       - name: Accept Android SDK licenses
+        shell: bash
         run: |
-          yes | "$SDKMANAGER" --sdk_root="$ANDROID_HOME" --licenses || true
+          yes | sdkmanager --sdk_root="$ANDROID_HOME" --licenses || true
 
       - name: Install Android SDK packages
         run: |
-          "$SDKMANAGER" --sdk_root="$ANDROID_HOME" --install \
+          sdkmanager --sdk_root="$ANDROID_HOME" --install \
             "platform-tools" \
             "platforms;android-34" \
             "build-tools;34.0.0"
 
-      - name: Prepare Gradle
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.2'
+
+      - name: Generate Gradle Wrapper if missing
         working-directory: ${{ env.PROJECT_DIR }}
         run: |
           if [ ! -f gradlew ]; then
-            echo "Gradle wrapper missing!"
-            exit 1
+            echo "Generating Gradle wrapper..."
+            gradle wrapper --gradle-version 8.2
           fi
 
           chmod +x gradlew
@@ -102,19 +122,21 @@ jobs:
           ./gradlew assembleRelease --stacktrace
 
       - name: Collect APK
+        shell: bash
         run: |
           mkdir -p dist
 
-          find "$PROJECT_DIR/app/build/outputs/apk/release" \
-            -type f -name "*.apk" \
-            -exec cp {} "dist/R4NS0M-Android-v${VERSION}.apk" \;
+          APK=$(find "$PROJECT_DIR/app/build/outputs/apk/release" \
+            -type f -name "*.apk" | head -n 1)
 
-          if [ ! -f "dist/R4NS0M-Android-v${VERSION}.apk" ]; then
-            echo "APK not found!"
+          if [ -z "$APK" ]; then
+            echo "Release APK not found!"
             exit 1
           fi
 
-      - name: Upload APK
+          cp "$APK" "dist/R4NS0M-Android-v${VERSION}.apk"
+
+      - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
           name: R4NS0M-Android-v${{ env.VERSION }}
