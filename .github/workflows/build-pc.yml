@@ -1,15 +1,15 @@
-
-name: R4NS0M PC
+name: R4NS0M for Windows
 
 on:
   push:
     branches: [ main, master ]
     tags: [ 'v*' ]
-
+  pull_request:
+    branches: [ main, master ]
   workflow_dispatch:
     inputs:
       publish:
-        description: 'Publish a GitHub pre-release (v3.0.0)'
+        description: 'Publish a GitHub release (v3.0)'
         type: boolean
         default: false
 
@@ -17,10 +17,11 @@ permissions:
   contents: write
 
 env:
-  VERSION: '3.0.0-pre-release'
+  VERSION: '3.0'
 
 jobs:
   build:
+    name: Build R4NS0M.exe
     runs-on: windows-latest
 
     steps:
@@ -32,59 +33,74 @@ jobs:
         with:
           dotnet-version: '8.0.x'
 
-      - name: Extract PC source
+      # If the project was uploaded as a .zip, unzip it here first.
+      - name: Unzip uploaded zip files
         shell: pwsh
         run: |
-          if (!(Test-Path "RansomPC.zip")) {
-            throw "RansomPC.zip was not found!"
+          Get-ChildItem -Recurse -Filter *.zip | Where-Object { $_.FullName -notmatch '[\\/]\.git[\\/]' } | ForEach-Object {
+            $dest = Join-Path $env:GITHUB_WORKSPACE ("_unzipped/" + $_.BaseName)
+            Write-Host "Unzipping $($_.FullName) to $dest"
+            Expand-Archive -Path $_.FullName -DestinationPath $dest -Force
           }
 
-          Expand-Archive -LiteralPath "RansomPC.zip" -DestinationPath "pc-source" -Force
-
-      - name: Publish (single self-contained EXE)
+      # Finds the project even if the files were uploaded inside a folder.
+      - name: Find the project
         shell: pwsh
         run: |
-          $proj = Get-ChildItem -Path "pc-source" -Recurse -Filter *.csproj |
-            Select-Object -First 1
-
-          if (!$proj) {
-            throw "No .csproj file found inside RansomPC.zip!"
+          $p = Get-ChildItem -Recurse -Filter R4NS0M.csproj | Select-Object -First 1
+          if ($null -eq $p) {
+            Write-Host "R4NS0M.csproj was not found. Files in the repo:"
+            Get-ChildItem -Recurse -Name | Select-Object -First 80
+            exit 1
           }
+          Write-Host "Project: $($p.FullName)"
+          "PROJ=$($p.FullName)" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
 
-          dotnet publish $proj.FullName `
-            -c Release `
-            -r win-x64 `
-            --self-contained true `
-            -p:PublishSingleFile=true `
-            "-p:Version=$env:VERSION" `
-            -o publish
+      # One file, nothing to install. Bigger download.
+      - name: Publish (self-contained, single file)
+        shell: pwsh
+        run: >
+          dotnet publish "$env:PROJ" -c Release -r win-x64 --self-contained true
+          -p:Version=3.0.0 -p:PublishSingleFile=true -p:EnableCompressionInSingleFile=true
+          -p:IncludeNativeLibrariesForSelfExtract=true -p:DebugType=None -p:DebugSymbols=false
+          -o "$env:GITHUB_WORKSPACE/out/standalone"
 
-          if ($LASTEXITCODE -ne 0) {
-            throw "Compilation failed!"
-          }
+      # Tiny, but the PC needs the free .NET 8 Desktop Runtime installed.
+      - name: Publish (small, needs .NET 8 Desktop Runtime)
+        shell: pwsh
+        run: >
+          dotnet publish "$env:PROJ" -c Release -r win-x64 --self-contained false
+          -p:PublishSingleFile=true -p:DebugType=None -p:DebugSymbols=false
+          -o "$env:GITHUB_WORKSPACE/out/small"
 
-          if (!(Test-Path "publish")) {
-            throw "Publish folder was not created!"
-          }
-
-          Compress-Archive -Path "publish\*" `
-            -DestinationPath "R4NS0M-PC-v$env:VERSION.zip" `
-            -Force
-
-      - name: Upload build artifact
+      - name: Upload standalone exe
         uses: actions/upload-artifact@v4
         with:
-          name: R4NS0M-PC-v${{ env.VERSION }}
-          path: R4NS0M-PC-v${{ env.VERSION }}.zip
-          if-no-files-found: error
+          name: R4NS0M-windows-standalone
+          path: out/standalone/R4NS0M.exe
 
-      - name: Publish GitHub pre-release
-        if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.publish)
+      - name: Upload small exe
+        uses: actions/upload-artifact@v4
+        with:
+          name: R4NS0M-windows-small-needs-dotnet8
+          path: out/small/R4NS0M.exe
+
+      - name: Name the release files
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force dist | Out-Null
+          Copy-Item out/standalone/R4NS0M.exe "dist/R4NS0M-PC-v$env:VERSION.exe"
+          Copy-Item out/small/R4NS0M.exe "dist/R4NS0M-PC-v$env:VERSION-needs-dotnet8.exe"
+
+      - name: Publish release
+        if: startsWith(github.ref, 'refs/tags/v') || inputs.publish == true
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v${{ env.VERSION }}
+          tag_name: v${{ env.VERSION }}-pc
           name: R4NS0M PC v${{ env.VERSION }}
-          files: R4NS0M-PC-v${{ env.VERSION }}.zip
-          prerelease: true
-          generate_release_notes: true
-          fail_on_unmatched_files: true
+          prerelease: false
+          make_latest: true
+          body_path: RELEASE_NOTES.md
+          files: |
+            dist/*.exe
+            docs/previews/*
